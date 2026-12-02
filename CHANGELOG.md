@@ -7,6 +7,14 @@ y este proyecto adhiere a [Semantic Versioning](https://semver.org/spec/v2.0.0.h
 
 ## [Unreleased]
 
+### Changed
+- **CI: matriz de sistemas y versiones**: el job de tests pasa de un único runner a una matriz de 5 entradas — Python 3.11/3.12/3.13 en Linux, más 3.11 en macOS y Windows. Windows es el que ejecuta código hasta ahora muerto: las dos ramas de plataforma del paquete son exclusivas de Windows — el fallback de SIGALRM a threading en `utils/timeout.py` y el salto del `fsync` de directorio en las escrituras atómicas de `utils/vault.py` cuando `os.name == "nt"`. macOS recorre las mismas ramas que Linux; está por el sistema de ficheros insensible a mayúsculas de APFS, un riesgo real para una herramienta cuya frontera de seguridad es la comparación de rutas.
+- **CI: el interpréte declarado ahora es el que se usa**: los jobs fijaban `PYTHON_VERSION: "3.11"` e instalaban 3.11, pero `uv sync` resolvía el intérprete desde el `.python-version` del repo (3.13), así que el pipeline llevaba ejecutándose en 3.13 mientras decía 3.11. Sustituido por `UV_PYTHON`, que sí tiene precedencia sobre `.python-version`.
+- **CI: umbral de cobertura de 25% a 60%**: la cobertura medida es 64.89%; el margen restante es holgura para variación entre plataformas, no una afirmación de que los módulos opcionales de `semantic/` estén cubiertos — no lo están, y no se excluyen de la medición para maquillar el número.
+
+### Removed
+- **CI: paso de preparación del vault de prueba**: copiaba `.env.example` y lo reescribía con `sed -i`, incompatible con el sed de BSD en macOS. Resulta que el paso entero sobraba: el fixture autouse `isolated_vault` de `tests/conftest.py` apunta `OBSIDIAN_VAULT_PATH` a un `tmp_path` en cada test, así que el vault que preparaba CI no se leía nunca. Comprobado: la suite pasa con la variable sin definir y también apuntando a una ruta inexistente.
+
 ### Added
 - **Validación por carpeta y bloqueante (fichas de media)**: las reglas `validations:` de `REGLAS_GLOBALES.md` aceptan `paths`/`exclude_paths` (globs relativos al vault, tolerantes a rutas NFD de macOS), `forbidden_fields` (esquema mezclado), `field` + `unique: true` (tags duplicadas), `field` + `pattern` (p. ej. tags en mayúsculas) y `block: true` (`notes.create` no escribe la nota si la incumple). `notes.validate` acepta `note_path`; `vault.lint`, `notes.update_frontmatter`, `notes.replace`, `notes.patch` y `notes.append` validan con la ruta real de la nota.
 - **`notes.create` enlaza la nota desde su índice**: busca el índice más cercano subiendo desde la carpeta (`Índice.md`, `index.md` o una nota `... MOC`) y añade `- [[Nota]]: descripción` en `## Por clasificar`, que crea encima del primer H2 para no quedar bajo el pie. No enlaza si la nota ya está enlazada, si es un índice o si el índice es privado. `link_from_index=False` lo desactiva.
