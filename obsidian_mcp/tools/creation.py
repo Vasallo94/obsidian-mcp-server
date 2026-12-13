@@ -69,6 +69,32 @@ def _vault_rel_path(note_path: str) -> str:
         return ""
 
 
+def _validate_written_note(tool_name: str, result: str, note_path: str) -> str:
+    """Run the vault rules on the whole note as it is on disk after an edit.
+
+    Validating only the replacement text misses what the note already had
+    wrong (AFP 42873ca2) and, with no frontmatter, reports present fields as
+    missing.
+    """
+    found = find_note_by_name(note_path)
+    # The rules file holds config, not a note: vault.lint skips it too.
+    if found is None or found.name == "REGLAS_GLOBALES.md":
+        return result
+    try:
+        text = found.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return result
+    frontmatter, body = _extract_frontmatter_from_content(text)
+    return enrich_response(
+        tool_name=tool_name,
+        result=result,
+        title=found.stem,
+        content=body if frontmatter else text,
+        frontmatter=frontmatter or {},
+        path=_vault_rel_path(note_path),
+    )
+
+
 def _parse_tags(tags: str) -> list[str]:
     return [tag.strip() for tag in tags.split(",") if tag.strip()]
 
@@ -261,20 +287,13 @@ def register_creation_tools(mcp: FastMCP) -> None:  # pylint: disable=too-many-s
                     "Use replace_note for that destructive operation."
                 )
 
-            result = edit_note(note_path, normalized_operations).to_display(
-                success_prefix="OK"
-            )
+            edit_result = edit_note(note_path, normalized_operations)
+            result = edit_result.to_display(success_prefix="OK")
+            if not edit_result.success:
+                return result
             if "REGLAS_GLOBALES" in note_path:
                 invalidate_rules_cache()
-            combined_new = "\n".join(
-                operation["new"] for operation in normalized_operations
-            )
-            return enrich_response(
-                tool_name="notes.patch",
-                result=result,
-                content=combined_new,
-                path=_vault_rel_path(note_path),
-            )
+            return _validate_written_note("notes.patch", result, note_path)
         except Exception as e:  # pylint: disable=broad-exception-caught
             return f"Error patching note: {e}"
 
@@ -291,19 +310,13 @@ def register_creation_tools(mcp: FastMCP) -> None:  # pylint: disable=too-many-s
 
         try:
             started_at = perf_counter()
-            edit_result = edit_note(
-                note_path, [{"old": "", "new": content}]
-            ).to_display(success_prefix="OK")
+            edit_result = edit_note(note_path, [{"old": "", "new": content}])
+            result = edit_result.to_display(success_prefix="OK")
+            if not edit_result.success:
+                return result
             if "REGLAS_GLOBALES" in note_path:
                 invalidate_rules_cache()
-            replaced_fm, replaced_body = _extract_frontmatter_from_content(content)
-            result = enrich_response(
-                tool_name="notes.replace",
-                result=edit_result,
-                content=replaced_body if replaced_fm else content,
-                frontmatter=replaced_fm,
-                path=_vault_rel_path(note_path),
-            )
+            result = _validate_written_note("notes.replace", result, note_path)
             return _with_duration(result, started_at)
         except Exception as e:  # pylint: disable=broad-exception-caught
             return f"Error replacing note: {e}"
@@ -395,18 +408,7 @@ def register_creation_tools(mcp: FastMCP) -> None:  # pylint: disable=too-many-s
             result = logic_result.to_display(success_prefix="OK")
             if not logic_result.success:
                 return result
-
-            try:
-                frontmatter = json.loads(frontmatter_updates)
-            except (ValueError, TypeError):
-                frontmatter = {}
-
-            return enrich_response(
-                tool_name="notes.update_frontmatter",
-                result=result,
-                frontmatter=frontmatter,
-                path=_vault_rel_path(note_path),
-            )
+            return _validate_written_note("notes.update_frontmatter", result, note_path)
         except Exception as e:  # pylint: disable=broad-exception-caught
             return f"Error updating frontmatter: {e}"
 
